@@ -13,7 +13,7 @@ from load_data.preprocess import GSMData, MathData, AquaData, SVAMPData
 from load_data.k_shot_dataset import KshotDataset
 import calculator
 from model.generation_utils import make_sparse_mask
-from model.load_model import MyAutoModelForCausalLM
+from model.load_model import MyAutoModelForCausalLM, planning_token_ids
 from model.peft_model import MyPeftModelForCausalLM
 
 INVALID_ANS = "[invalid]"
@@ -95,15 +95,17 @@ def main():
     step_type_ids = None
 
     if model_args.add_soft_prompts:
-        prompt_text_file = f'{os.path.dirname(model_args.model_name_or_path)}/prompt_text.json'
+        checkpoint = os.path.normpath(model_args.model_name_or_path)
+        prompt_text_file = os.path.join(checkpoint, "prompt_text.json")
+        if not os.path.isfile(prompt_text_file):
+            prompt_text_file = os.path.join(os.path.dirname(checkpoint), "prompt_text.json")
         special_tokens_list = []
 
         if os.path.exists(prompt_text_file):
-
-            prompt_text = json.load(open(prompt_text_file))
-            for k in prompt_text:
-                tokens = prompt_text[k].split('>')
-                special_tokens_list += [tok+'>' for tok in tokens[:-1]]
+            with open(prompt_text_file) as f:
+                prompt_text = json.load(f)
+            for text in prompt_text.values():
+                special_tokens_list.extend(tok.strip() + '>' for tok in text.split('>') if tok.strip())
 
         else:
             if "+-*/" in model_args.extract_step_type_tokens:
@@ -228,7 +230,7 @@ def main():
                     text += token_name
                 prompt_text[k] = text
         
-        prompt_tokens = tokenizer.convert_tokens_to_ids(special_tokens_list)
+        prompt_tokens = planning_token_ids(tokenizer, special_tokens_list)
         print(prompt_text)
         num_new_tokens = len(special_tokens_list)
     
