@@ -12,7 +12,7 @@ from huggingface_hub import login
 from peft import LoraConfig, TaskType, prepare_model_for_kbit_training, get_peft_model, PrefixTuningConfig, PromptTuningConfig, PromptTuningInit
 from transformers.utils import logging
 
-from model.load_model import MyAutoModelForCausalLM
+from model.load_model import MyAutoModelForCausalLM, planning_token_ids
 from load_data.supervised_dataset import make_supervised_data_module
 from load_data.constant_len_dataset import make_constant_len_data_module
 from load_data.preprocess import GSMData, MathData, AquaData, SVAMPData
@@ -271,7 +271,7 @@ def train():
         print(prompt_text)
 
         num_new_tokens += tokenizer.add_tokens(special_tokens_list)
-        prompt_tokens = tokenizer.convert_tokens_to_ids(special_tokens_list)
+        prompt_tokens = planning_token_ids(tokenizer, special_tokens_list)
         initialize_tokens = tokenizer.convert_tokens_to_ids(initialize_words_list)
         assert len(prompt_tokens) == len(initialize_tokens)
 
@@ -331,6 +331,7 @@ def train():
         
     if training_args.load_in_16fp or training_args.int8_training:
         model = MyAutoModelForCausalLM.from_pretrained(n_tokens=num_new_tokens,
+            prompt_tokens=prompt_tokens,
             initialize_tokens=initialize_tokens,
             sparse=model_args.use_sparse_attention,
             parameter_efficient_mode=model_args.parameter_efficient_mode,
@@ -342,6 +343,7 @@ def train():
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=False)
     else:
         model = MyAutoModelForCausalLM.from_pretrained(n_tokens=num_new_tokens,
+            prompt_tokens=prompt_tokens,
             initialize_tokens=initialize_tokens,
             sparse=model_args.use_sparse_attention,
             parameter_efficient_mode=model_args.parameter_efficient_mode,

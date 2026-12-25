@@ -4,7 +4,14 @@ from typing import Dict, Optional, Sequence, Union, Callable
 
 from transformers import AutoModelForCausalLM, PreTrainedModel
 import torch.nn.functional as F
-from model.sparse_models import SparseGPT2LMHeadModel, SparseLlamaForCausalLM
+
+
+def planning_token_ids(tokenizer, names):
+    """Only a contiguous suffix can be represented by the appended prompt layers."""
+    ids = tokenizer.convert_tokens_to_ids(names)
+    if ids != list(range(len(tokenizer) - len(names), len(tokenizer))):
+        raise ValueError("Planning tokens must be the final tokenizer IDs in registration order.")
+    return ids
 
 
 class InputEmbedding(torch.nn.Module):
@@ -147,6 +154,8 @@ class MyAutoModelForCausalLM(AutoModelForCausalLM):
             PreTrainedModel.save_pretrained = save_pretrained
 
         if sparse:
+            from model.sparse_models import SparseGPT2LMHeadModel, SparseLlamaForCausalLM
+
             if 'llama' in kwargs['pretrained_model_name_or_path'] or 'alpaca' in kwargs['pretrained_model_name_or_path']:
                 model = SparseLlamaForCausalLM.from_pretrained(**kwargs)
 
@@ -165,13 +174,28 @@ class MyAutoModelForCausalLM(AutoModelForCausalLM):
         if n_tokens > 0:
 
             orig_vocab_size = model.get_input_embeddings().weight.size(0)
+            # A full checkpoint already includes its planning rows at evaluation.
+            attaching_prompts = parameter_efficient_mode != 'none'
+            if prompt_tokens and (attaching_prompts or initialize_tokens is not None):
+                first = prompt_tokens[0]
+                if first is None or first < 0 or prompt_tokens != list(range(first, first + n_tokens)):
+                    raise ValueError("Expected one consecutive ID per new planning token.")
+                if first > orig_vocab_size:
+                    raise ValueError("The base model is missing tokenizer rows.")
+                # Padded rows are not tokenizer IDs. Trim before wrapping or
+                # restoring prompt layers. Full fine-tuning resizes once below.
+                if first < orig_vocab_size and attaching_prompts:
+                    if model.get_output_embeddings().weight.size(0) != orig_vocab_size:
+                        raise ValueError("Input and output vocabulary sizes must match.")
+                    model.resize_token_embeddings(first)
+                orig_vocab_size = first
             print("original vocab size: ", orig_vocab_size)
 
             if initialize_tokens is not None:
                 initialize_tokens = torch.tensor(initialize_tokens, 
                                     dtype=torch.long, device=model.device)
     
-            if parameter_efficient_mode != 'none':
+            if attaching_prompts:
 
                 model.config.vocab_size = orig_vocab_size + n_tokens
 
